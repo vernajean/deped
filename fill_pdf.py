@@ -1,65 +1,90 @@
 #!/usr/bin/env python3
-"""
-fill_pdf.py
------------
-Called by generate_pdf.php via shell_exec().
+"""Fill a PDF template's AcroForm fields from a JSON file.
 
 Usage:
     python fill_pdf.py <template.pdf> <output.pdf> <fields.json>
-
-The 3rd argument is a PATH to a JSON file (not raw JSON string).
-This avoids all Windows shell quoting/escaping issues.
-
-Requirements (install once):
-    pip install pypdf
 """
 
-import sys
+from __future__ import annotations
+
 import json
-from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, BooleanObject
+import sys
+from pathlib import Path
+from typing import NoReturn
 
-if len(sys.argv) < 4:
-    print("Usage: fill_pdf.py <template> <output> <json_file>", file=sys.stderr)
-    sys.exit(1)
 
-template_path = sys.argv[1]
-output_path   = sys.argv[2]
-json_path     = sys.argv[3]  # path to JSON file, not raw JSON
+def fail(message: str, exit_code: int = 1) -> NoReturn:
+    print(message, file=sys.stderr)
+    raise SystemExit(exit_code)
 
-# Read fields from JSON file
-try:
-    with open(json_path, 'r', encoding='utf-8') as f:
-        fields = json.load(f)
-except Exception as e:
-    print(f"Cannot read JSON file '{json_path}': {e}", file=sys.stderr)
-    sys.exit(1)
 
-# Fill the PDF
-try:
-    reader = PdfReader(template_path)
-    writer = PdfWriter()
-    writer.append(reader)
+def load_pypdf():
+    try:
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import BooleanObject, NameObject
+    except ModuleNotFoundError:
+        fail("Missing dependency: pypdf. Install with: python -m pip install pypdf")
 
-    # Fill all AcroForm fields by name — no coordinates needed
-    writer.update_page_form_field_values(
-        writer.pages[0],
-        fields,
-        auto_regenerate=False
-    )
+    return PdfReader, PdfWriter, BooleanObject, NameObject
 
-    # NeedAppearances = True tells the PDF viewer to render each field
-    # value using the field's own embedded font, size, and alignment
-    acroform = writer._root_object.get('/AcroForm')
-    if acroform:
-        acroform[NameObject('/NeedAppearances')] = BooleanObject(True)
 
-    with open(output_path, 'wb') as out:
-        writer.write(out)
+def read_fields(json_path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(json_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        fail(f"Cannot read JSON file '{json_path}': {exc}")
 
+    if not isinstance(data, dict):
+        fail("Invalid JSON payload: expected an object of field names to values.")
+
+    return {str(key): str(value) for key, value in data.items()}
+
+
+def fill_pdf(template_path: Path, output_path: Path, fields: dict[str, str]) -> None:
+    PdfReader, PdfWriter, BooleanObject, NameObject = load_pypdf()
+
+    try:
+        reader = PdfReader(str(template_path))
+        writer = PdfWriter()
+        writer.append(reader)
+
+        template_fields = set((reader.get_fields() or {}).keys())
+        matched_fields = {k: v for k, v in fields.items() if not template_fields or k in template_fields}
+
+        if template_fields and not matched_fields:
+            available = ", ".join(sorted(template_fields))
+            fail(f"No matching template fields found. Available fields: {available}")
+
+        for page in writer.pages:
+            writer.update_page_form_field_values(page, matched_fields, auto_regenerate=False)
+
+        acroform = writer._root_object.get("/AcroForm")
+        if acroform:
+            try:
+                acroform = acroform.get_object()
+            except Exception:
+                pass
+
+            acroform[NameObject("/NeedAppearances")] = BooleanObject(True)
+
+        with output_path.open("wb") as output_file:
+            writer.write(output_file)
+    except Exception as exc:
+        fail(f"Error while filling PDF: {exc}")
+
+
+def main() -> None:
+    if len(sys.argv) != 4:
+        fail("Usage: fill_pdf.py <template.pdf> <output.pdf> <fields.json>")
+
+    template_path = Path(sys.argv[1])
+    output_path = Path(sys.argv[2])
+    json_path = Path(sys.argv[3])
+
+    fields = read_fields(json_path)
+    fill_pdf(template_path, output_path, fields)
     print("OK")
-    sys.exit(0)
 
-except Exception as e:
-    print(f"Error: {e}", file=sys.stderr)
-    sys.exit(1)
+
+if __name__ == "__main__":
+    main()
