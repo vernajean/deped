@@ -21,11 +21,25 @@ def fail(message: str, exit_code: int = 1) -> NoReturn:
 def load_pypdf():
     try:
         from pypdf import PdfReader, PdfWriter
-        from pypdf.generic import BooleanObject, NameObject
+        from pypdf.generic import BooleanObject, NameObject, NumberObject
     except ModuleNotFoundError:
         fail("Missing dependency: pypdf. Install with: python -m pip install pypdf")
 
-    return PdfReader, PdfWriter, BooleanObject, NameObject
+    return PdfReader, PdfWriter, BooleanObject, NameObject, NumberObject
+
+
+def set_readonly_flag(field_ref, name_object, number_object) -> None:
+    """Set /Ff read-only bit on a field and all descendants."""
+    try:
+        field = field_ref.get_object()
+    except Exception:
+        return
+
+    current_flags = int(field.get(name_object("/Ff"), 0))
+    field[name_object("/Ff")] = number_object(current_flags | 1)
+
+    for child in field.get(name_object("/Kids"), []):
+        set_readonly_flag(child, name_object, number_object)
 
 
 def read_fields(json_path: Path) -> dict[str, str]:
@@ -41,7 +55,7 @@ def read_fields(json_path: Path) -> dict[str, str]:
 
 
 def fill_pdf(template_path: Path, output_path: Path, fields: dict[str, str]) -> None:
-    PdfReader, PdfWriter, BooleanObject, NameObject = load_pypdf()
+    PdfReader, PdfWriter, BooleanObject, NameObject, NumberObject = load_pypdf()
 
     try:
         reader = PdfReader(str(template_path))
@@ -64,6 +78,9 @@ def fill_pdf(template_path: Path, output_path: Path, fields: dict[str, str]) -> 
                 acroform = acroform.get_object()
             except Exception:
                 pass
+
+            for field in acroform.get(NameObject("/Fields"), []):
+                set_readonly_flag(field, NameObject, NumberObject)
 
             acroform[NameObject("/NeedAppearances")] = BooleanObject(True)
 

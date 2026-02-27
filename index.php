@@ -34,7 +34,7 @@ $orderCount = count($orders);
 </head>
 <body data-has-form-errors="<?= $hasFormErrors ? '1' : '0' ?>">
 <header class="site-header">
-    <div class="logo-badge">DEPED</div>
+    <img class="logo-mark" src="depedlogo.jpg" alt="DepEd logo">
     <div class="header-title">
         <small>Republic of the Philippines</small>
         <h1>Department of Education</h1>
